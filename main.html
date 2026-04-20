@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <title>Венгерский алгоритм в ИИ и архитектура RECON++</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/reveal.js/4.3.1/reset.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/reveal.js/4.3.1/reveal.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/reveal.js/4.3.1/theme/white.css" id="theme">
+    <style>
+        .reveal h1, .reveal h2, .reveal h3 { text-transform: none; color: #1c2833; font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+        .reveal h1 { font-size: 2.2em; font-weight: bold; }
+        .reveal h2 { font-size: 1.6em; color: #2980b9; }
+        .reveal h3 { font-size: 1.3em; }
+        .reveal p, .reveal li { font-size: 0.85em; text-align: left; line-height: 1.5; color: #34495e; }
+        .reveal .center { text-align: center; }
+        .highlight { color: #c0392b; font-weight: bold; }
+        .blue-text { color: #2980b9; font-weight: bold; }
+        code { background-color: #f4f4f4; padding: 2px 6px; border-radius: 4px; color: #d35400; font-family: monospace; font-size: 0.9em; }
+        .box { border: 2px solid #3498db; padding: 15px; border-radius: 8px; background-color: #ebf5fb; margin-top: 15px; margin-bottom: 15px; }
+        .img-container { text-align: center; margin-top: 10px; margin-bottom: 10px; }
+        .img-container img { max-height: 350px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); object-fit: contain; }
+        .mermaid { font-size: 0.75em; display: flex; justify-content: center; }
+        .authors { font-size: 0.9em; color: #555; margin-top: 30px; font-weight: bold; }
+        
+        .reveal .slides section { padding: 20px; }
+    </style>
+</head>
+<body>
+    <div class="reveal">
+        <div class="slides">
+
+            <section>
+                <h2>Методы дискретной оптимизации в Deep Learning</h2>
+                <h3>От Венгерского алгоритма к архитектуре RECON++</h3>
+                
+                <div class="authors">
+                    <p class="center" style="color: #2c3e50;">Емельков Матвей</p>
+                    <p class="center" style="color: #2c3e50;">Смирнов Александр</p>
+                    <p class="center" style="color: #2c3e50;">Черников Кирилл</p>
+                </div>
+            </section>
+
+            <section>
+                <h2>Противоречие миров ИИ</h2>
+                <ul>
+                    <li class="fragment">Обучение нейронных сетей традиционно базируется на <b>непрерывной оптимизации</b> (градиентный спуск, гладкие функции).</li>
+                    <li class="fragment">Однако реальный мир дискретен: объекты на видео, узлы графов, сущности в текстах.</li>
+                    <li class="fragment">Современные архитектуры вынуждены интегрировать дискретные алгоритмы комбинаторной оптимизации внутрь нейросетевых графов.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Структура доклада</h2>
+                <ol>
+                    <li>Формализация задачи о назначениях (база).</li>
+                    <li>Классическое применение: Multi-Object Tracking.</li>
+                    <li>Проблема Set Prediction и Bipartite Matching Loss.</li>
+                    <li>Архитектура DETR и градиентный поток.</li>
+                    <li>Сопоставление графов (SuperGlue).</li>
+                    <li><b>Глубокий разбор: Архитектура RECON++ в 3D-зрении.</b></li>
+                    <li>Дифференцируемые аналоги (Optimal Transport).</li>
+                </ol>
+            </section>
+
+            <section>
+                <h2 class="blue-text">1. Теоретическая база</h2>
+                <h3>Задача о назначениях</h3>
+            </section>
+
+            <section>
+                <h2>Формальная постановка</h2>
+                <p>Дано: Взвешенный двудольный граф $G = (U, V, E)$. Требуется найти совершенное паросочетание минимального веса.</p>
+                <div class="mermaid">
+                    graph LR
+                        subgraph U [Множество U]
+                            A1((Агент 1))
+                            A2((Агент 2))
+                        end
+                        subgraph V [Множество V]
+                            T1((Задача 1))
+                            T2((Задача 2))
+                        end
+                        A1 -->|C11| T1
+                        A1 -->|C12| T2
+                        A2 -->|C21| T1
+                        A2 -->|C22| T2
+                        style A1 fill:#e1bee7,stroke:#8e24aa
+                        style A2 fill:#e1bee7,stroke:#8e24aa
+                        style T1 fill:#bbdefb,stroke:#1e88e5
+                        style T2 fill:#bbdefb,stroke:#1e88e5
+                </div>
+            </section>
+
+            <section>
+                <h2>Математическая модель</h2>
+                <p>Задача сводится к поиску матрицы бинарных переменных $x_{i,j} \in \{0, 1\}$, минимизирующей общую стоимость:</p>
+                <div class="box center">
+                    $\min \sum_{i=1}^{N} \sum_{j=1}^{N} C_{i,j} x_{i,j}$
+                </div>
+                <p><b>Ограничения:</b></p>
+                <ul>
+                    <li>Каждый агент получает ровно одну задачу: $\sum_{j} x_{i,j} = 1$</li>
+                    <li>Каждая задача назначается ровно одному агенту: $\sum_{i} x_{i,j} = 1$</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Венгерский алгоритм (1955)</h2>
+                <p>Вычислительная сложность наивного перебора составляет $\mathcal{O}(N!)$. Алгоритм Гарольда Куна снижает её до $\mathcal{O}(N^3)$.</p>
+                <p><b>Основная идея:</b></p>
+                <ul>
+                    <li>Вычитание константы из любой строки или столбца матрицы стоимостей не меняет оптимального распределения.</li>
+                    <li>Алгоритм проводит редукцию матрицы до появления системы независимых нулей.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2 class="blue-text">2. Классическое применение</h2>
+                <h3>Multi-Object Tracking (MOT)</h3>
+            </section>
+
+            <section>
+                <h2>Проблема Трекинга</h2>
+                <p>Задача Multi-Object Tracking требует связывания объектов на текущем кадре с объектами из предыдущих кадров.</p>
+                <div class="img-container">
+                    <img src="detection.png" alt="Пример трекинга">
+                </div>
+            </section>
+
+            <section>
+                <h2>Венгерский алгоритм в DeepSORT</h2>
+                <div class="mermaid">
+                    graph LR
+                        subgraph F1 [Кадр t-1: Активные треки]
+                            T1(Человек A)
+                            T2(Человек B)
+                        end
+                        subgraph F2[Кадр t: Новые детекции]
+                            D1(Детекция 1)
+                            D2(Детекция 2)
+                        end
+                        T1 -.->|Cost Matrix| D1
+                        T1 -.->|Cost Matrix| D2
+                        T2 -.->|Cost Matrix| D1
+                        T2 -.->|Cost Matrix| D2
+                </div>
+                <p>Алгоритм решает, какую новую детекцию привязать к существующему треку.</p>
+            </section>
+
+            <section>
+                <h2>Формирование Cost Matrix</h2>
+                <p>В архитектурах типа <b>DeepSORT</b> матрица стоимостей $C$ строится из двух компонентов:</p>
+                <ol>
+                    <li><b>Пространственная близость:</b> Расстояние Махаланобиса между предсказанием и новой координатой</li>
+                    <li><b>Внешнее сходство:</b> Косинусное расстояние между ReID-эмбеддингами (векторами признаков от нейросети)</li>
+                </ol>
+                <p class="highlight">Именно Венгерский алгоритм обеспечивает строгую привязку "один к одному"</p>
+            </section>
+
+            <section>
+                <h2 class="blue-text">3. Новая эпоха: Set Prediction</h2>
+            </section>
+
+            <section>
+                <h2>Как нейросети видят мир?</h2>
+                <ul>
+                    <li><b>Классификация:</b> Выдает 1 вектор вероятностей.</li>
+                    <li><b>Регрессия:</b> Выдает 1 конкретное число.</li>
+                    <li><b>Set Prediction (Предсказание множеств):</b> Выдает <i>набор</i> независимых объектов.</li>
+                </ul>
+                <p>Примеры: детекция объектов на фото, генерация графов связей, предсказание набора 3D-ключевых точек.</p>
+            </section>
+
+            <section>
+                <h2>Проблема инвариантности к перестановкам</h2>
+                <p>В математических множествах <b>нет порядка</b>.</p>
+                <div class="box">
+                    <b>Ground Truth:</b> $\{O_1, O_2\}$ <br>
+                    <b>Предсказание сети:</b> $\{O_2, O_1\}$
+                </div>
+                <p>Если мы применим стандартные функции потерь (MSE, L1) напрямую, модель получит штраф, хотя угадала всё идеально, просто в другом порядке.</p>
+            </section>
+
+            <section>
+                <h2>Эвристики прошлого</h2>
+                <p>До 2020 года проблему решали архитектурными костылями:</p>
+                <ul>
+                    <li>Использовали Anchor Boxes, привязывая предсказания к жесткой сетке пикселей</li>
+                    <li>Использовали пост-обработку и удаление дубликатов</li>
+                </ul>
+                <p>Это лишало модели возможности обучаться полностью сквозным методом</p>
+            </section>
+
+            <section>
+                <h2 class="blue-text">4. Архитектура DETR</h2>
+                <h3>и Bipartite Matching Loss</h3>
+            </section>
+
+            <section>
+                <h2>DETR (Detection Transformer, 2020)</h2>
+                <p>Был предложен гениальный ход:</p>
+                <ol>
+                    <li>Нейросеть всегда выдает фиксированное число прогнозов $N$ (например, 100).</li>
+                    <li>Эти прогнозы <b>напрямую</b> сопоставляются с объектами на фото через Венгерский алгоритм.</li>
+                </ol>
+                <div class="img-container">
+                    <img src="https://github.com/facebookresearch/detr/raw/main/.github/DETR.png" alt="Схема архитектуры DETR">
+                </div>
+            </section>
+
+            <section>
+                <h2>Математика Bipartite Matching Loss</h2>
+                <p>Чтобы алгоритм сработал, сеть формирует матрицу стоимостей (ошибок) для каждой пары pred-GT:</p>
+                <div class="box">
+                    $\mathcal{L}_{match}(y_i, \hat{y}_j) = -\mathbb{1}_{\{c_i \neq \varnothing\}} \hat{p}_j(c_i) + \mathbb{1}_{\{c_i \neq \varnothing\}} \mathcal{L}_{box}(b_i, \hat{b}_j)$
+                </div>
+                <ul>
+                    <li>$\hat{p}_j(c_i)$ - предсказанная вероятность правильного класса</li>
+                    <li>$\mathcal{L}_{box}$ - ошибка предсказания координат (IoU)</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Проблема градиентов</h2>
+                <p><b>Ключевой вопрос:</b> Венгерский алгоритм дискретен (содержит if/else, min, циклы). Как через него проходит Backpropagation?</p>
+                <p><b>Ответ:</b> Никак.</p>
+            </section>
+
+            <section>
+                <h2>Оракул в режиме no_grad</h2>
+                <p>Алгоритм применяется как <b>детерминированный оракул</b>.</p>
+                <ol>
+                    <li>Мы запускаем его в режиме отключенного градиента (<code>torch.no_grad()</code>).</li>
+                    <li>Алгоритм решает оптимизационную задачу и возвращает <b>оптимальные индексы</b> перестановки $\hat{\sigma}$.</li>
+                    <li>Мы переставляем тензоры предсказаний по этим индексам и считаем обычный дифференцируемый Loss.</li>
+                </ol>
+            </section>
+
+            <section>
+                <h2 class="blue-text">5. Сопоставление графов</h2>
+                <h3>Архитектура SuperGlue</h3>
+            </section>
+
+            <section>
+                <h2>Матчинг ключевых точек</h2>
+                <p>Помимо детекции, Венгерский алгоритм является ядром алгоритмов сопоставления фичей на изображениях (Feature Matching).</p>
+                <div class="img-container">
+                    <img src="feature_matching.png" alt="Feature Matching">
+                </div>
+            </section>
+
+            <section>
+                <h2>SuperGlue (CVPR 2020)</h2>
+                <p>Архитектура <b>SuperGlue</b> использует Графовые Нейронные Сети для извлечения контекста точек.</p>
+                <p>В конце сети строится матрица оценок. Венгерский алгоритм применяется на финальном этапе инференса, чтобы гарантировать, что одна точка с первого фото соединится строго с одной точкой на втором</p>
+            </section>
+
+            <section>
+                <h2 class="blue-text">6. Глубокий разбор: RECON++</h2>
+                <h3>State-of-the-Art в 3D-зрении</h3>
+            </section>
+
+            <section>
+                <h2>Контекст: 3D и мультимодальность</h2>
+                <p><b>RECON++</b> (2024) — это новейшая архитектура энкодера облаков точек. Она является основой для <b>ShapeLLM</b> — языковой модели, способной понимать физический 3D-мир.</p>
+                <p>Она обучена по парадигме <b>Masked Autoencoder</b>: сеть заставляют восстанавливать скрытые части 3D-объекта.</p>
+            </section>
+
+            <section>
+                <h2>Проблема 3D-представлений</h2>
+                <p>Локальная геометрия (форма ручки или угла стола) легко изучается из 3D-точек. Но для понимания семантики 3D-моделям критически не хватает контекста.</p>
+                <p class="highlight">Решение RECON++: Дистилляция знаний из 2D-изображений (Multi-view Distillation).</p>
+            </section>
+
+            <section>
+                <h2>Суть Multi-view Distillation</h2>
+                <p>Мы показываем сети 3D-объект и одновременно его 2D-фотографии с разных ракурсов</p>
+                <p><b>Проблема:</b> Если мы просто усредним признаки всех ракурсов, мы получим шум.</p>
+                <p>Нам нужно сопоставить конкретный фрагмент 3D-объекта с наиболее информативным 2D-ракурсом.</p>
+            </section>
+
+            <section>
+                <h2>Суть Multi-view Distillation</h2>
+                <div class="img-container">
+                    <img src="recon++.png" alt="Feature Matching">
+                </div>
+            </section>
+
+            <section>
+                <h2>Механизм Adaptive Selective Matching</h2>
+                <p>Авторы RECON++ внедрили механизм, вдохновленный DETR, где Венгерский алгоритм решает задачу выравнивания.</p>
+                <ul>
+                    <li>$U$: Множество локальных 3D-признаков.</li>
+                    <li>$V$: Множество глобальных 2D-ракурсов.</li>
+                </ul>
+                <div class="box">
+                    Алгоритм динамически назначает каждому участку 3D-модели лучший 2D-ракурс для обучения.
+                </div>
+            </section>
+
+            <section>
+                <h2>Матрица стоимостей в RECON++</h2>
+                <p>В отличие от DETR, где стоимость — это ошибка координат, в RECON++ используется косинусное сходство семантических эмбеддингов.</p>
+                <p>$$ C_{i,j} = 1 - \frac{f^{3D}_i \cdot f^{2D}_j}{||f^{3D}_i|| \cdot ||f^{2D}_j||} $$</p>
+                <p>Венгерский алгоритм минимизирует общую дистанцию, гарантируя, что 3D-токены привяжутся к разным, но наиболее подходящим ракурсам.</p>
+            </section>
+
+            <section>
+                <h2>Результаты внедрения матчинга</h2>
+                <ul>
+                    <li>Строгое математическое сопоставление предотвращает коллапс признаков и переобучение.</li>
+                    <li>RECON++ достигает <b>95.25%</b> точности классификации на датасете ScanObjectNN.</li>
+                    <li>Позволяет LLM моделям точно отвечать на вопросы о геометрии или семантике объектов.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2 class="blue-text">7. Развитие и Альтернативы</h2>
+                <h3>Взгляд в будущее оптимизации</h3>
+            </section>
+
+            <section>
+                <h2>Бутылочное горлышко O(N³)</h2>
+                <p>При всех плюсах, Венгерский алгоритм становится проблемой при масштабировании.</p>
+                <ul>
+                    <li>В DETR $N=100$, вычисления занимают миллисекунды.</li>
+                    <li>В плотных облаках точек или задачах сегментации $N > 10 000$.</li>
+                    <li><b>Проблема:</b> GPU простаивает, пока CPU решает дискретную задачу на одном ядре.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Алгоритм Синхорна (Optimal Transport)</h2>
+                <p>Дифференцируемая альтернатива — задача Оптимального Транспорта.</p>
+                <ul>
+                    <li>Алгоритм Синхорна заменяет бинарную матрицу $\{0,1\}$ на матрицу вероятностей - Soft Alignment.</li>
+                    <li>Он состоит исключительно из матричных умножений.</li>
+                    <li><b>Идеально распараллеливается на тензорных ядрах GPU!</b></li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Gumbel-Sinkhorn</h2>
+                <p>Если нам всё же нужны жесткие дискретные связи, используется трюк перепараметризации:</p>
+                <p><b>Gumbel-Sinkhorn</b> добавляет шум в матрицу стоимостей, применяет алгоритм Синхорна и операцию <code>argmax</code>.</p>
+                <div class="box">
+                    Это позволяет получать дискретные назначения на прямом проходе нейросети, но пропускать непрерывные градиенты на обратном.
+                </div>
+            </section>
+
+            <section>
+                <h2>Матчинг vs. Cross-Attention</h2>
+                <p>С появлением Трансформеров многие задачи сопоставления решаются через механизм Attention.</p>
+                <ul>
+                    <li>Матрица Attention $\text{Softmax}(QK^T)$ по сути является формой Soft Alignment.</li>
+                    <li><b>Отличие:</b> Attention не гарантирует биекцию. Одна точка может забрать 99% внимания всех остальных. Венгерский алгоритм математически запрещает такое поведение.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2 class="blue-text">Заключение</h2>
+            </section>
+
+            <section>
+                <h2>Ключевые выводы</h2>
+                <ol>
+                    <li class="fragment">Венгерский алгоритм (1955) совершил революцию в современном ИИ, став ядром парадигмы <b>Set Prediction</b>.</li>
+                    <li class="fragment">Использование алгоритма как <b>Оракула</b> позволяет обходить недифференцируемость дискретных операций.</li>
+                    <li class="fragment">В SOTA архитектурах (RECON++, SuperGlue) строгий матчинг позволяет извлекать высококачественные признаки из разных модальностей.</li>
+                    <li class="fragment">Будущее лежит на стыке строгой комбинаторики и GPU-оптимизированных аппроксимаций (Оптимальный Транспорт).</li>
+                </ol>
+            </section>
+
+            <section>
+                <h1>Спасибо за внимание!</h1>
+            </section>
+
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/reveal.js/4.3.1/reveal.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/reveal.js/4.3.1/plugin/math/math.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script>
+        mermaid.initialize({ startOnLoad: true, theme: 'default' });
+
+        Reveal.initialize({
+            hash: true,
+            slideNumber: 'c/t', 
+            transition: 'slide', 
+            plugins:[ RevealMath.KaTeX ] 
+        });
+    </script>
+</body>
+</html>
